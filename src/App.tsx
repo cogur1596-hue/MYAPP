@@ -32,9 +32,21 @@ type ScreenView =
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenView>('home');
-  const [listings, setListings] = useState<Listing[]>([]);
+  const [listings, setListings] = useState<Listing[]>(() => {
+    try {
+      const cached = localStorage.getItem('inhatc_fallback_listings');
+      if (cached) {
+        const parsed = JSON.parse(cached) as Listing[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return FALLBACK_LISTINGS;
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [dbNotice, setDbNotice] = useState<string | null>(null);
+  const [isPermissionError, setIsPermissionError] = useState<boolean>(false);
   const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [reservedZone, setReservedZone] = useState<string | undefined>(undefined);
   const [likedIds, setLikedIds] = useState<string[]>([]);
@@ -53,6 +65,14 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const saveFallbackCache = useCallback((items: Listing[]) => {
+    try {
+      localStorage.setItem('inhatc_fallback_listings', JSON.stringify(items));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const fetchListings = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -64,20 +84,28 @@ export default function App() {
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.error('Supabase fetch error:', error.message);
+        const isPermDenied =
+          error.code === '42501' ||
+          error.message.toLowerCase().includes('permission denied');
+        setIsPermissionError(isPermDenied);
         setDbNotice(
-          `Supabase 연결 대기 중(${error.message}) — 캠퍼스 기본 매물을 표시하고 있습니다.`
+          isPermDenied
+            ? 'Supabase 테이블 권한 설정(GRANT) 전까지 캠퍼스 로컬 데이터로 정상 작동합니다.'
+            : `Supabase 연결 대기 중(${error.message}) — 캠퍼스 기본 매물을 표시합니다.`
         );
         setListings((prev) => (prev.length > 0 ? prev : FALLBACK_LISTINGS));
       } else if (data && data.length > 0) {
+        setIsPermissionError(false);
         setDbNotice(null);
         setListings(data as Listing[]);
       } else {
+        setIsPermissionError(false);
         setDbNotice(null);
         setListings(FALLBACK_LISTINGS);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : '네트워크 오류';
+      setIsPermissionError(false);
       setDbNotice(`네트워크 연결 확인 필요(${message}) — 기본 매물을 표시합니다.`);
       setListings((prev) => (prev.length > 0 ? prev : FALLBACK_LISTINGS));
     } finally {
@@ -146,17 +174,18 @@ export default function App() {
         .single();
 
       if (error) {
-        console.error('Supabase insert error:', error.message);
         const localFallback: Listing = {
           id: crypto.randomUUID(),
           ...payload,
           created_at: new Date().toISOString(),
         };
-        setListings((prev) => [localFallback, ...prev]);
+        setListings((prev) => {
+          const next = [localFallback, ...prev];
+          saveFallbackCache(next);
+          return next;
+        });
         setScreen('home');
-        showToast(
-          `Supabase 저장 오류(${error.message})로 로컬 목록에 임시 반영되었습니다.`
-        );
+        showToast('새 물품이 등록되었습니다. (로컬 저장 모드)');
         return { ok: true };
       }
 
@@ -279,6 +308,7 @@ export default function App() {
             listings={listings}
             isLoading={isLoading}
             dbNotice={dbNotice}
+            isPermissionError={isPermissionError}
             likedIds={likedIds}
             onToggleLike={handleToggleLike}
             onSelectListing={handleSelectListing}

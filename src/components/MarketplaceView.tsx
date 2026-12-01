@@ -25,6 +25,7 @@ interface MarketplaceViewProps {
   listings: Listing[];
   isLoading: boolean;
   dbNotice: string | null;
+  isPermissionError?: boolean;
   likedIds: string[];
   onToggleLike: (id: string) => void;
   onSelectListing: (listing: Listing) => void;
@@ -33,10 +34,14 @@ interface MarketplaceViewProps {
   onOpenCampusFeed: () => void;
 }
 
+const GRANT_SQL_SNIPPET = `GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.listings TO anon, authenticated;`;
+
 export default function MarketplaceView({
   listings,
   isLoading,
   dbNotice,
+  isPermissionError = false,
   likedIds,
   onToggleLike,
   onSelectListing,
@@ -44,6 +49,7 @@ export default function MarketplaceView({
   onRefresh,
   onOpenCampusFeed,
 }: MarketplaceViewProps) {
+  const [copiedGrantSql, setCopiedGrantSql] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('전체');
   const [selectedZone, setSelectedZone] = useState<string>('전체 캠퍼스');
@@ -193,8 +199,25 @@ export default function MarketplaceView({
       </div>
 
       {dbNotice && (
-        <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
-          {dbNotice}
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span>{dbNotice}</span>
+          {isPermissionError && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard?.writeText(GRANT_SQL_SNIPPET);
+                } catch {
+                  // ignore clipboard failure
+                }
+                setCopiedGrantSql(true);
+                setTimeout(() => setCopiedGrantSql(false), 2500);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-900 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-amber-800 transition-colors"
+            >
+              {copiedGrantSql ? 'GRANT SQL 복사됨' : 'Supabase GRANT SQL 복사'}
+            </button>
+          )}
         </div>
       )}
 
